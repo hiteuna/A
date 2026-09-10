@@ -20,7 +20,7 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-st.markdown("### 🏆 2026 남북한 사회통합사례 발표대회 (공감/비공감 심사)")
+st.markdown("### 🏆 2026 사회통합사례 발표대회 (공감/비공감 심사)")
 
 query_params = st.query_params
 judge_num = query_params.get("judge", None)
