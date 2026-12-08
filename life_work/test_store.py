@@ -29,6 +29,21 @@ class AttendanceTests(unittest.TestCase):
   with self.assertRaises(ValueError):self.s.state(token)
  def test_missing_database_fails_closed(self):
   with self.assertRaises(ValueError):Store()
+ def test_remember_session_expiry_and_logout(self):
+  remembered=self.s.login('staff','staff123',remember=True)
+  with self.s.db() as c:
+   import hashlib
+   expiry=c.execute('SELECT expires FROM lw_sessions WHERE token=?',(hashlib.sha256(remembered.encode()).hexdigest(),)).fetchone()['expires']
+  self.assertAlmostEqual(expiry-time.time(),30*86400,delta=5)
+  self.assertTrue(Store(local=self.path).state(remembered))
+  self.s.logout(remembered)
+  with self.assertRaises(ValueError):self.s.state(remembered)
+ def test_site_period_diagnostics(self):
+  data={'id':self.site,'name':'사무실','lat':37.5,'lng':127.0,'radius':300,'active':True,'to':'2000-01-01'}
+  self.s.save_site(self.admin,data)
+  with self.assertRaisesRegex(ValueError,'종료일'):self.s.punch(self.staff,self.site,'in',self.loc(),True,'expired')
+  data['to']=None;self.s.save_site(self.admin,data)
+  self.s.punch(self.staff,self.site,'in',self.loc(),True,'permanent')
  def test_admin_recovery_checks_key_and_preserves_records(self):
   self.s.punch(self.staff,self.site,'in',self.loc(),True,'recovery-record')
   with self.assertRaises(ValueError):self.s.recover_admin('admin','newpass8','wrong','setup')
