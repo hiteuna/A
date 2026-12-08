@@ -124,6 +124,9 @@ if not state:
  st.caption('로그인 유지를 선택하면 같은 브라우저에서 다시 열어도 유지됩니다. 공용 PC에서는 선택하지 마세요.')
  st.stop()
 u=state['user'];is_admin=u['role']=='admin';names={x['id']:x['name'] for x in state['users']};cfg=state['settings']
+def site_label(site):
+ duplicate=sum(s['name']==site['name'] for s in state['sites'])>1
+ return site['name']+(' · '+site['id'][:8] if duplicate else '')
 with st.sidebar:
  st.subheader(cfg['company']);st.write(u['name']+' · '+('관리자' if is_admin else '직원'))
  page=st.radio('메뉴',['출퇴근','출퇴근 기록']+(['직원 관리','근무지 관리','출퇴근 설정','수정 이력'] if is_admin else [])+['내 계정'])
@@ -134,10 +137,11 @@ if page=='출퇴근':
  mine=[r for r in state['records'] if r['user_id']==u['id']];opened=next((r for r in mine if not r['ended']),None)
  a,b=st.columns(2);a.metric('내 상태','근무 중' if opened else '근무 시작 전');b.metric('현재 근무 중',str(sum(1 for r in state['records'] if not r['ended']))+'명' if is_admin else ('출근 '+show_time(opened['started']) if opened else '—'))
  st.subheader('퇴근하기' if opened else '출근하기');st.write(datetime.now(SEOUL).strftime('%Y년 %m월 %d일 %H:%M'))
- sites=[s for s in state['sites'] if s['active']]
+ today=datetime.now(SEOUL).date().isoformat()
+ sites=[s for s in state['sites'] if s['active'] and (not s.get('from') or s['from']<=today) and (not s.get('to') or today<=s['to'])]
  if not cfg['enabled']:st.info('관리자가 근무지와 위치정보 안내·GPS 기준을 먼저 설정해주세요.')
- if not sites:st.info('등록된 근무지가 없습니다. 관리자에게 알려주세요.');st.stop()
- site=st.selectbox('오늘의 근무지',sites,format_func=lambda s:s['name'])
+ if not sites:st.info('오늘 사용할 수 있는 근무지가 없습니다. 관리자에게 근무지 사용 여부와 시작·종료일을 확인해주세요.');st.stop()
+ site=st.selectbox('오늘의 근무지',sites,format_func=site_label)
  with st.expander('위치정보 수집 안내',expanded=True):st.write(cfg['privacy'] or '관리자 안내 미등록');st.caption('출퇴근 시점에만 위도·경도·오차와 시각을 저장합니다. 상시 추적하지 않습니다.')
  consent=st.checkbox('위치정보 수집 안내를 확인하고 동의합니다.')
  kind='out' if opened else 'in';context=(site['id'],kind,consent)
@@ -184,7 +188,7 @@ elif page=='직원 관리':
   member=st.selectbox('계정 상태 변경',others,format_func=lambda x:x['name']+' · '+x['email']);active=st.checkbox('사용 허용',value=bool(member['active']),key='active_'+member['id'])
   if st.button('계정 상태 저장'):do(lambda:store.active(token,member['id'],active))
 elif page=='근무지 관리':
- choices=[{'id':'','name':'새 근무지'}]+state['sites'];selected=st.selectbox('근무지',choices,format_func=lambda x:x['name'])
+ choices=[{'id':'','name':'새 근무지'}]+state['sites'];selected=st.selectbox('근무지',choices,format_func=site_label)
  with st.form('site_'+selected['id']):
   name=st.text_input('사무실 또는 행사장 이름',value=selected['name'] if selected['id'] else '');a,b=st.columns(2);lat=a.number_input('위도',min_value=-90.0,max_value=90.0,value=selected.get('lat'),format='%.7f');lng=b.number_input('경도',min_value=-180.0,max_value=180.0,value=selected.get('lng'),format='%.7f');radius=st.number_input('허용 반경 (m)',min_value=1,max_value=10000,value=int(selected['radius']) if selected.get('radius') else None);start=st.date_input('사용 시작일 (선택)',value=date.fromisoformat(selected['from']) if selected.get('from') else None);end=st.date_input('사용 종료일 (선택)',value=date.fromisoformat(selected['to']) if selected.get('to') else None);active=st.checkbox('근무지 사용',value=selected.get('active',True));submit=st.form_submit_button('근무지 저장')
  if submit:do(lambda:store.save_site(token,{'id':selected['id'],'name':name,'lat':lat,'lng':lng,'radius':radius,'from':start.isoformat() if start else None,'to':end.isoformat() if end else None,'active':active}))
