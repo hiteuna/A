@@ -9,7 +9,10 @@ sys.path.insert(0,str(ROOT))
 from lw_store import Store,SEOUL
 
 st.set_page_config(page_title='LIFE WORK · 라이프기획사',page_icon='🕘',layout='wide')
-st.markdown('''<style>.block-container{max-width:1200px;padding-top:2rem}h1{font-size:2rem!important}div.stButton>button{min-height:48px}div[data-testid="stMetric"]{background:#eef4ee;padding:16px;border-radius:12px}div.stForm{border-radius:14px}</style>''',unsafe_allow_html=True)
+st.markdown('''<style>.block-container{max-width:1200px;padding-top:2rem}h1{font-size:2rem!important}div.stButton>button{min-height:48px}div[data-testid="stMetric"]{background:var(--secondary-background-color);padding:16px;border-radius:12px}div.stForm{border-radius:14px}</style>''',unsafe_allow_html=True)
+bridge=components.declare_component('life_work_gps',path=str(ROOT/'gps_component'))
+def storage_command(action,token=''):
+ st.session_state['storage_command']={'action':action,'token':token,'id':secrets.token_urlsafe(12)}
 def setting(key,default=''):
  try:return st.secrets.get(key,default)
  except Exception:return default
@@ -81,15 +84,27 @@ if store.needs_setup():
   else:do(lambda:store.setup(name,email,pw,key,setup_key),'관리자가 등록되었습니다. 로그인해주세요.')
  st.stop()
 if 'notice' in st.session_state:st.success(st.session_state.pop('notice'))
+command=st.session_state.get('storage_command',{'action':'read','id':'initial','token':''})
+saved=bridge(mode='auth',command=command,key='device_login',default=None)
+if saved and saved.get('id')==command['id']:
+ if command['action']=='read' and not st.session_state.get('storage_loaded'):
+  st.session_state['storage_loaded']=True
+  if saved.get('token') and not st.session_state.get('auth'):st.session_state['auth']=saved['token']
+ elif command['action']!='read':
+  st.session_state.pop('storage_command',None);st.session_state['storage_loaded']=True
+  if saved.get('error'):st.warning('브라우저가 로그인 저장을 허용하지 않았습니다. 현재 창에서는 이용할 수 있습니다.')
+if st.session_state.get('storage_command'):st.info('기기 로그인 설정을 반영하고 있습니다…');st.stop()
 token=st.session_state.get('auth','')
 try:state=store.state(token) if token else None
-except ValueError:state=None;st.session_state.pop('auth',None)
+except ValueError:
+ state=None;st.session_state.pop('auth',None);storage_command('clear');st.rerun()
 except Exception:st.error('서버 연결에 실패했습니다. 잠시 후 새로고침해주세요.');st.stop()
 if not state:
  with st.form('login'):
-  st.subheader('로그인');email=st.text_input('아이디');pw=st.text_input('비밀번호',type='password');submitted=st.form_submit_button('로그인',type='primary')
+  st.subheader('로그인');email=st.text_input('아이디');pw=st.text_input('비밀번호',type='password');remember=st.checkbox('이 기기에서 로그인 유지 (30일 · 개인 기기 전용)',value=False);submitted=st.form_submit_button('로그인',type='primary')
  if submitted:
-  try:st.session_state['auth']=store.login(email,pw);st.rerun()
+  try:
+   st.session_state['auth']=store.login(email,pw,remember);storage_command('write' if remember else 'clear',st.session_state['auth'] if remember else '');st.rerun()
   except ValueError as e:st.error(str(e))
   except Exception:st.error('서버 연결을 확인해주세요.')
  st.caption('가입할 때 정한 앱 비밀번호로 로그인하세요. 저장소 비밀번호나 초기 설정 키와는 별개입니다.')
@@ -106,14 +121,14 @@ if not state:
     except Exception as exc:
      print('LIFE_WORK_RECOVERY_FAILURE',type(exc).__name__,getattr(exc,'sqlstate',None),flush=True)
      st.error('비밀번호를 저장하지 못했습니다. 잠시 후 다시 시도해주세요.')
- st.caption('새로고침하거나 브라우저 연결이 끊어지면 다시 로그인이 필요할 수 있습니다.')
+ st.caption('로그인 유지를 선택하면 같은 브라우저에서 다시 열어도 유지됩니다. 공용 PC에서는 선택하지 마세요.')
  st.stop()
 u=state['user'];is_admin=u['role']=='admin';names={x['id']:x['name'] for x in state['users']};cfg=state['settings']
 with st.sidebar:
  st.subheader(cfg['company']);st.write(u['name']+' · '+('관리자' if is_admin else '직원'))
  page=st.radio('메뉴',['출퇴근','출퇴근 기록']+(['직원 관리','근무지 관리','출퇴근 설정','수정 이력'] if is_admin else [])+['내 계정'])
  if st.button('로그아웃'):
-  store.logout(token);st.session_state.clear();st.rerun()
+  store.logout(token);st.session_state.clear();storage_command('clear');st.rerun()
  st.caption('한국 시간 · 서버 저장')
 if page=='출퇴근':
  mine=[r for r in state['records'] if r['user_id']==u['id']];opened=next((r for r in mine if not r['ended']),None)
@@ -128,7 +143,7 @@ if page=='출퇴근':
  kind='out' if opened else 'in';context=(site['id'],kind,consent)
  if st.session_state.get('punch_context')!=context:st.session_state['punch_context']=context;st.session_state['punch_nonce']=secrets.token_urlsafe(24)
  nonce=st.session_state.setdefault('punch_nonce',secrets.token_urlsafe(24))
- gps=components.declare_component('life_work_gps',path=str(ROOT/'gps_component'))
+ gps=bridge
  value=gps(nonce=nonce,kind=kind,label='퇴근하기' if opened else '출근하기',enabled=bool(consent and cfg['enabled']),key='gps_'+nonce,default=None)
  if value and value.get('nonce')==nonce and value.get('kind')==kind and value.get('attempt') and value.get('attempt')!=st.session_state.get('handled_attempt'):
   st.session_state['handled_attempt']=value['attempt']
@@ -138,7 +153,7 @@ if page=='출퇴근':
     store.punch(token,site['id'],kind,value,consent,nonce);st.session_state.pop('punch_nonce',None);st.session_state['notice']='퇴근을 기록했습니다.' if opened else '출근을 기록했습니다.';st.rerun()
    except ValueError as e:st.error(str(e))
    except Exception:st.error('기록하지 못했습니다. 새로고침 후 현재 상태를 확인해주세요.')
- st.caption('휴대폰 위치 권한을 허용해주세요. 실내에서는 GPS 오차로 인증이 실패할 수 있습니다.')
+ st.caption('PC와 휴대폰 모두 위치 접근을 허용해주세요. PC는 위치 오차가 커 인증에 실패할 수 있습니다.')
  if is_admin:
   st.subheader('팀 최근 기록');st.dataframe([{'직원':names.get(r['user_id'],'직원'),'근무지':r['data']['siteName'],'출근':show_time(r['started']),'퇴근':show_time(r['ended'])} for r in state['records'][:20]],hide_index=True,use_container_width=True)
 elif page=='출퇴근 기록':
