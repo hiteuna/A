@@ -6,6 +6,8 @@ import streamlit as st
 import streamlit.components.v1 as components
 ROOT=Path(__file__).parent
 sys.path.insert(0,str(ROOT))
+import importlib,lw_store
+importlib.reload(lw_store)
 from lw_store import Store,SEOUL
 
 st.set_page_config(page_title='LIFE WORK · 라이프기획사',page_icon='🕘',layout='wide',initial_sidebar_state='collapsed')
