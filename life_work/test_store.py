@@ -64,6 +64,16 @@ class AttendanceTests(unittest.TestCase):
   self.s.save_settings(self.admin,{'company':'라이프기획사','gps_accuracy':50,'privacy':'변경된 안내','enabled':True})
   self.assertFalse(self.s.consent_status(self.staff,other)[1])
   with self.assertRaisesRegex(ValueError,'변경'):self.s.accept_consent(self.staff,other,scope)
+ def test_external_work_requires_details_consent_and_fresh_gps(self):
+  external={'place':'행사장','purpose':'행사 운영'};far={**self.loc(),'lat':35.1,'lng':129.0}
+  with self.assertRaises(ValueError):self.s.consent_status(self.staff,self.site,{'place':'','purpose':'업무'})
+  with self.assertRaises(ValueError):self.s.punch(self.staff,self.site,'in',far,True,'external-no-consent',external)
+  scope,_=self.s.consent_status(self.staff,self.site,external);self.s.accept_consent(self.staff,self.site,scope,external)
+  with self.assertRaises(ValueError):self.s.punch(self.staff,self.site,'in',{**far,'capturedAt':0},True,'external-stale',external)
+  self.s.punch(self.staff,self.site,'in',far,True,'external-in',external)
+  self.s.punch(self.staff,self.site,'out',far,True,'external-out',external)
+  record=self.s.state(self.admin)['records'][0];self.assertEqual(record['data']['in']['external'],external);self.assertTrue(record['ended']);self.assertEqual(record['data']['outSite'],'외근 · 행사장')
+  self.assertFalse(self.s.consent_status(self.staff,self.site)[1])
 
 if __name__=='__main__':unittest.main()
 
