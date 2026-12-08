@@ -1,0 +1,11 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><style>body{margin:0;font:16px Arial,sans-serif;color:#172f2b}button{width:100%;min-height:56px;border:0;border-radius:10px;background:#172f2b;color:white;font:700 18px Arial,sans-serif;cursor:pointer}button:disabled{opacity:.5;cursor:default}p{font-size:14px;margin:8px 0}button:focus-visible{outline:3px solid #99c74d;outline-offset:2px}</style><button id="punch" disabled>위치 확인 준비 중</button><p id="status" role="status" aria-live="polite"></p><script>
+let args={},working=false;const button=document.getElementById('punch'),status=document.getElementById('status');
+const send=(type,data={})=>parent.postMessage({isStreamlitMessage:true,type,...data},'*');
+window.addEventListener('message',e=>{if(e.source!==parent||e.data.type!=='streamlit:render')return;args=e.data.args||{};button.textContent=args.label||'출퇴근';button.disabled=!args.enabled||working;send('streamlit:setFrameHeight',{height:110});});
+button.onclick=()=>{if(working||!args.enabled)return;working=true;button.disabled=true;status.textContent='현재 위치를 확인하고 있습니다…';const nonce=args.nonce,kind=args.kind;
+const error=message=>{working=false;button.disabled=!args.enabled;status.textContent=message;send('streamlit:setComponentValue',{value:{nonce,kind,error:message,dataType:'json'}});};
+if(!navigator.geolocation)return error('이 브라우저는 위치 확인을 지원하지 않습니다.');
+navigator.geolocation.getCurrentPosition(p=>{status.textContent='위치를 확인했습니다. 서버에 기록하고 있습니다…';send('streamlit:setComponentValue',{value:{nonce,kind,lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy,capturedAt:p.timestamp},dataType:'json'});working=false;button.disabled=!args.enabled;},e=>error(e.code===1?'위치 권한을 허용해주세요. 휴대폰 브라우저 설정을 확인하세요.':'위치 확인에 실패했습니다. 실외에서 다시 시도해주세요.'),{enableHighAccuracy:true,maximumAge:0,timeout:20000});};
+send('streamlit:componentReady',{apiVersion:1});send('streamlit:setFrameHeight',{height:110});
+</script></html>
+
