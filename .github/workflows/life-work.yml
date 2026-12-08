@@ -1,0 +1,20 @@
+name: LIFE WORK checks
+on:
+  push:
+    branches: [life-work-attendance]
+    paths: [life_work/**, .github/workflows/life-work.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check syntax
+        run: python3 -m compileall -q life_work
+      - name: Check authentication and attendance
+        run: python3 -m unittest discover -s life_work -p test_store.py -v
+
