@@ -52,8 +52,19 @@ if not url:
  st.caption('필요한 설정: LIFE_DATABASE_URL 또는 DATABASE_URL. 기존 DB_HOST·DB_PORT·DB_NAME·DB_USER·DB_PASSWORD 형식도 지원합니다. 첫 관리자 등록에는 LIFE_SETUP_KEY를 사용합니다.')
  st.stop()
 try:store=get_store(url)
-except Exception:
+except Exception as exc:
  st.error('저장소에 연결하거나 전용 테이블을 준비하지 못했습니다. 연결 정보와 lifework 스키마 생성 권한을 확인해주세요. 임시 저장으로 대체하지 않습니다.')
+ code=getattr(exc,'sqlstate',None);message=str(exc).lower()
+ if code=='42501':reason='저장소 권한 부족'
+ elif code in ('28P01','28000') or 'password authentication failed' in message:reason='저장소 로그인 정보 불일치'
+ elif 'tenant or user not found' in message:reason='저장소 계정 또는 프로젝트 식별 정보 불일치'
+ elif 'translate host' in message or 'name or service not known' in message or 'could not resolve' in message:reason='저장소 주소 확인 실패'
+ elif 'network is unreachable' in message:reason='저장소 네트워크 경로 확인 필요'
+ elif 'timeout' in message or 'timed out' in message:reason='저장소 응답 시간 초과 또는 휴면 상태'
+ elif 'connection refused' in message:reason='저장소 연결 거부'
+ elif code=='3D000':reason='데이터베이스 이름 확인 필요'
+ else:reason='연결 또는 초기화 확인 필요 ('+type(exc).__name__+')'
+ st.caption('연결 진단: '+reason)
  st.stop()
 if store.needs_setup():
  st.subheader('첫 관리자 등록')
