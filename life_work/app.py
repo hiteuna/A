@@ -21,8 +21,9 @@ def connection_url():
  from psycopg.conninfo import make_conninfo
  return make_conninfo(host=str(setting('DB_HOST')),port=int(setting('DB_PORT',5432)),dbname=str(setting('DB_NAME','postgres')),user=str(setting('DB_USER')),password=pw,sslmode='require')
 @st.cache_resource
-def get_store(url):
- store=Store(url=url);store.initialize();return store
+def prepare_database(url,schema_version):
+ Store(url=url).initialize()
+ return True
 def do(fn,message='저장했습니다.'):
  try:fn();st.session_state['notice']=message;st.rerun()
  except ValueError as e:st.error(str(e))
@@ -51,7 +52,9 @@ if not url:
  st.write('출퇴근 전용 저장소를 준비하고 있습니다. 직원은 별도의 설치나 서버 설정을 하지 않아도 됩니다.')
  st.caption('필요한 설정: LIFE_DATABASE_URL 또는 DATABASE_URL. 기존 DB_HOST·DB_PORT·DB_NAME·DB_USER·DB_PASSWORD 형식도 지원합니다. 첫 관리자 등록에는 LIFE_SETUP_KEY를 사용합니다.')
  st.stop()
-try:store=get_store(url)
+try:
+ prepare_database(url,'lifework-schema-1')
+ store=Store(url=url)
 except Exception as exc:
  st.error('저장소에 연결하거나 전용 테이블을 준비하지 못했습니다. 연결 정보와 lifework 스키마 생성 권한을 확인해주세요. 임시 저장으로 대체하지 않습니다.')
  code=getattr(exc,'sqlstate',None);message=str(exc).lower()
@@ -100,7 +103,9 @@ if not state:
     try:
      store.recover_admin(recovery_email,recovery_pw,recovery_key,str(setting('LIFE_SETUP_KEY')));st.session_state.clear();st.session_state['notice']='비밀번호를 다시 설정했습니다. 새 비밀번호로 로그인해주세요.';st.rerun()
     except ValueError as e:st.error(str(e))
-    except Exception:st.error('비밀번호를 저장하지 못했습니다. 잠시 후 다시 시도해주세요.')
+    except Exception as exc:
+     print('LIFE_WORK_RECOVERY_FAILURE',type(exc).__name__,getattr(exc,'sqlstate',None),flush=True)
+     st.error('비밀번호를 저장하지 못했습니다. 잠시 후 다시 시도해주세요.')
  st.caption('새로고침하거나 브라우저 연결이 끊어지면 다시 로그인이 필요할 수 있습니다.')
  st.stop()
 u=state['user'];is_admin=u['role']=='admin';names={x['id']:x['name'] for x in state['users']};cfg=state['settings']
