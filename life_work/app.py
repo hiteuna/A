@@ -71,9 +71,11 @@ if store.needs_setup():
  setup_key=str(setting('LIFE_SETUP_KEY'))
  if not setup_key:st.info('관리자가 Settings → Secrets에 LIFE_SETUP_KEY를 설정해야 합니다. 이 키는 직원에게 전달하지 마세요.');st.stop()
  with st.form('setup'):
-  name=st.text_input('관리자 이름');email=st.text_input('로그인 아이디');pw=st.text_input('비밀번호 (8자 이상)',type='password');key=st.text_input('초기 설정 키',type='password')
+  name=st.text_input('관리자 이름');email=st.text_input('로그인 아이디');pw=st.text_input('비밀번호 (8자 이상)',type='password');pw_confirm=st.text_input('비밀번호 확인',type='password');key=st.text_input('초기 설정 키',type='password')
   submitted=st.form_submit_button('관리자 등록',type='primary')
- if submitted:do(lambda:store.setup(name,email,pw,key,setup_key),'관리자가 등록되었습니다. 로그인해주세요.')
+ if submitted:
+  if pw!=pw_confirm:st.error('비밀번호와 확인 칸이 일치하지 않습니다.')
+  else:do(lambda:store.setup(name,email,pw,key,setup_key),'관리자가 등록되었습니다. 로그인해주세요.')
  st.stop()
 if 'notice' in st.session_state:st.success(st.session_state.pop('notice'))
 token=st.session_state.get('auth','')
@@ -87,7 +89,19 @@ if not state:
   try:st.session_state['auth']=store.login(email,pw);st.rerun()
   except ValueError as e:st.error(str(e))
   except Exception:st.error('서버 연결을 확인해주세요.')
- st.caption('관리자가 발급한 계정으로 로그인하세요. 새로고침하거나 브라우저 연결이 끊어지면 다시 로그인이 필요할 수 있습니다.')
+ st.caption('가입할 때 정한 앱 비밀번호로 로그인하세요. 저장소 비밀번호나 초기 설정 키와는 별개입니다.')
+ with st.expander('관리자 비밀번호 다시 설정'):
+  st.write('초기 설정 키를 가진 관리자만 사용할 수 있습니다. 출퇴근 기록은 유지하고 기존 로그인 세션을 종료합니다.')
+  with st.form('recover_admin'):
+   recovery_email=st.text_input('관리자 아이디',key='recover_email');recovery_key=st.text_input('초기 설정 키',type='password',key='recover_key');recovery_pw=st.text_input('새 비밀번호 (8자 이상)',type='password',key='recover_password');recovery_confirm=st.text_input('새 비밀번호 확인',type='password',key='recover_confirm');recover_submit=st.form_submit_button('새 비밀번호로 저장')
+  if recover_submit:
+   if recovery_pw!=recovery_confirm:st.error('새 비밀번호와 확인 칸이 일치하지 않습니다.')
+   else:
+    try:
+     store.recover_admin(recovery_email,recovery_pw,recovery_key,str(setting('LIFE_SETUP_KEY')));st.session_state.clear();st.session_state['notice']='비밀번호를 다시 설정했습니다. 새 비밀번호로 로그인해주세요.';st.rerun()
+    except ValueError as e:st.error(str(e))
+    except Exception:st.error('비밀번호를 저장하지 못했습니다. 잠시 후 다시 시도해주세요.')
+ st.caption('새로고침하거나 브라우저 연결이 끊어지면 다시 로그인이 필요할 수 있습니다.')
  st.stop()
 u=state['user'];is_admin=u['role']=='admin';names={x['id']:x['name'] for x in state['users']};cfg=state['settings']
 with st.sidebar:
