@@ -29,6 +29,15 @@ class AttendanceTests(unittest.TestCase):
   with self.assertRaises(ValueError):self.s.state(token)
  def test_missing_database_fails_closed(self):
   with self.assertRaises(ValueError):Store()
+ def test_admin_recovery_checks_key_and_preserves_records(self):
+  self.s.punch(self.staff,self.site,'in',self.loc(),True,'recovery-record')
+  with self.assertRaises(ValueError):self.s.recover_admin('admin','newpass8','wrong','setup')
+  self.assertTrue(self.s.state(self.admin))
+  with self.assertRaises(ValueError):self.s.recover_admin('staff','newpass8','setup','setup')
+  self.s.recover_admin('admin','newpass8','setup','setup')
+  with self.assertRaises(ValueError):self.s.state(self.admin)
+  with self.assertRaises(ValueError):self.s.login('admin','test1234')
+  fresh=self.s.login('admin','newpass8');state=self.s.state(fresh);self.assertEqual(len(state['records']),1);self.assertTrue(any(a['action']=='관리자 비밀번호 복구' for a in state['audit']))
 
 if __name__=='__main__':unittest.main()
 
