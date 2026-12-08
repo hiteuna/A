@@ -19,8 +19,15 @@ CREATE INDEX IF NOT EXISTS lw_user_started ON lw_attendance(user_id,started);
 CREATE TABLE IF NOT EXISTS lw_audit(id TEXT PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,entity TEXT NOT NULL,before_data TEXT,after_data TEXT,created TEXT NOT NULL);
 '''
 TABLES=('lw_settings','lw_users','lw_sessions','lw_attempts','lw_sites','lw_consents','lw_attendance','lw_audit')
-def consent_scope(site,cfg):
+def external_work(value):
+ if value is None:return None
+ if not isinstance(value,dict):raise ValueError('외근 정보를 확인해주세요.')
+ place=required(value.get('place'),'외근 장소');purpose=required(value.get('purpose'),'외근 업무 내용')
+ if len(place)>200 or len(purpose)>1000:raise ValueError('외근 장소는 200자, 업무 내용은 1000자 이내로 입력해주세요.')
+ return {'place':place,'purpose':purpose}
+def consent_scope(site,cfg,external=None):
  data={'site':site['id'],'lat':site['lat'],'lng':site['lng'],'radius':site['radius'],'privacy':cfg['privacy'],'accuracy':cfg['gps_accuracy']}
+ if external:data['external_place']=external['place'];data['external_notice']='외근은 사무실 반경 제한 없이 현재 위치·장소·업무 내용을 저장합니다.'
  return hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 def now():return datetime.now(timezone.utc).isoformat()
 def uid():return str(uuid.uuid4())
@@ -129,20 +136,22 @@ class Store:
   new={'company':required(cfg['company'],'회사명'),'gps_accuracy':number(cfg['gps_accuracy'],1,1000,'GPS 허용 오차'),'privacy':required(cfg['privacy'],'위치정보 안내'),'enabled':bool(cfg['enabled'])}
   with self.db() as c:
    u=self.user(c,token,True);old=json.loads(c.lock()['data']);c.execute('UPDATE lw_settings SET data=? WHERE id=1',(json.dumps(new,ensure_ascii=False),));self.log(c,u['id'],'출퇴근 설정 변경','settings',old,new)
- def consent_status(self,token,site_id):
+ def consent_status(self,token,site_id,external=None):
+  external=external_work(external)
   with self.db() as c:
    u=self.user(c,token);r=c.execute('SELECT data FROM lw_sites WHERE id=?',(site_id,)).fetchone()
    if not r:raise ValueError('근무지를 선택해주세요.')
-   cfg=json.loads(c.execute('SELECT data FROM lw_settings WHERE id=1').fetchone()['data']);scope=consent_scope({'id':site_id,**json.loads(r['data'])},cfg)
+   cfg=json.loads(c.execute('SELECT data FROM lw_settings WHERE id=1').fetchone()['data']);scope=consent_scope({'id':site_id,**json.loads(r['data'])},cfg,external)
    saved=c.execute('SELECT scope FROM lw_consents WHERE user_id=?',(u['id'],)).fetchone()
    return scope,bool(saved and saved['scope']==scope)
- def accept_consent(self,token,site_id,expected_scope):
+ def accept_consent(self,token,site_id,expected_scope,external=None):
+  external=external_work(external)
   with self.db() as c:
    u=self.user(c,token);cfg=json.loads(c.lock()['data']);r=c.execute('SELECT data FROM lw_sites WHERE id=?',(site_id,)).fetchone()
    if not r:raise ValueError('근무지를 선택해주세요.')
-   site={'id':site_id,**json.loads(r['data'])};scope=consent_scope(site,cfg)
+   site={'id':site_id,**json.loads(r['data'])};scope=consent_scope(site,cfg,external)
    if scope!=expected_scope:raise ValueError('위치정보 안내가 변경되었습니다. 새로고침 후 다시 확인해주세요.')
-   c.execute('INSERT INTO lw_consents VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET scope=excluded.scope,accepted_at=excluded.accepted_at',(u['id'],scope,now()));self.log(c,u['id'],'위치정보 수집 동의',site_id,None,{'scope':scope,'site':site['name'],'privacy':cfg['privacy']})
+   c.execute('INSERT INTO lw_consents VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET scope=excluded.scope,accepted_at=excluded.accepted_at',(u['id'],scope,now()));self.log(c,u['id'],'위치정보 수집 동의',site_id,None,{'scope':scope,'site':site['name'],'privacy':cfg['privacy'],'external':external})
  def save_site(self,token,data):
   site={'name':required(data['name'],'근무지명'),'lat':number(data['lat'],-90,90,'위도'),'lng':number(data['lng'],-180,180,'경도'),'radius':number(data['radius'],1,10000,'반경'),'from':data.get('from'),'to':data.get('to'),'active':bool(data.get('active',True))}
   for k in ('from','to'):
@@ -169,7 +178,8 @@ class Store:
    u=self.user(c,token);c.lock()
    if not verify(current,u['password']):raise ValueError('현재 비밀번호가 다릅니다.')
    c.execute('UPDATE lw_users SET password=? WHERE id=?',(digest,u['id']));c.execute('DELETE FROM lw_sessions WHERE user_id=?',(u['id'],));self.log(c,u['id'],'비밀번호 변경',u['id'])
- def punch(self,token,site_id,kind,loc,consent,request_id):
+ def punch(self,token,site_id,kind,loc,consent,request_id,external=None):
+  external=external_work(external)
   if not consent:raise ValueError('위치정보 안내를 확인하고 동의해주세요.')
   if kind not in ('in','out'):raise ValueError('출퇴근 구분을 확인해주세요.')
   with self.db() as c:
@@ -179,19 +189,20 @@ class Store:
    if not r:raise ValueError('근무지를 선택해주세요.')
    site=json.loads(r['data']);today=datetime.now(SEOUL).date().isoformat()
    saved=c.execute('SELECT scope FROM lw_consents WHERE user_id=?',(u['id'],)).fetchone()
-   if not saved or saved['scope']!=consent_scope({'id':site_id,**site},cfg):raise ValueError('이 근무지의 위치정보 수집 안내를 확인하고 동의해주세요.')
+   if not saved or saved['scope']!=consent_scope({'id':site_id,**site},cfg,external):raise ValueError('이 근무지의 위치정보 수집 안내를 확인하고 동의해주세요.')
    if not site['active']:raise ValueError('사용 중지된 근무지입니다. 관리자에게 근무지 사용을 켜 달라고 요청해주세요.')
    if site['from'] and today<site['from']:raise ValueError('근무지 사용 시작일은 '+site['from']+'입니다. 관리자에게 사용 기간을 확인해주세요.')
    if site['to'] and today>site['to']:raise ValueError('근무지 사용 종료일('+site['to']+')이 지났습니다. 관리자에게 사용 기간을 확인해주세요.')
    gps={'lat':number(loc.get('lat'),-90,90,'위도'),'lng':number(loc.get('lng'),-180,180,'경도'),'accuracy':number(loc.get('accuracy'),0,cfg['gps_accuracy'],'GPS 오차'),'captured_at':number(loc.get('capturedAt'),time.time()*1000-60000,time.time()*1000+5000,'위치 확인 시각'),'consent_at':now()}
-   if distance(gps,site)+gps['accuracy']>site['radius']:raise ValueError('근무지 반경 밖이거나 GPS 오차가 큽니다. 실외에서 다시 시도해주세요.')
+   gps['external']=external
+   if not external and distance(gps,site)+gps['accuracy']>site['radius']:raise ValueError('근무지 반경 밖이거나 GPS 오차가 큽니다. 외근이면 외근을 선택하고 장소와 업무를 입력해주세요.')
    required(request_id,'요청 식별자');opened=c.execute('SELECT * FROM lw_attendance WHERE user_id=? AND ended IS NULL',(u['id'],)).fetchone();at=now()
    if kind=='in':
     if opened:raise ValueError('이미 출근한 상태입니다.')
-    rid=uid();data={'in':gps,'siteName':site['name'],'privacy':cfg['privacy']};c.execute('INSERT INTO lw_attendance VALUES(?,?,?,?,NULL,?,?)',(rid,u['id'],site_id,at,json.dumps(data,ensure_ascii=False),request_id));self.log(c,u['id'],'출근',rid,None,{'started':at,'site':site['name']})
+    rid=uid();data={'in':gps,'siteName':('외근 · '+external['place']) if external else site['name'],'privacy':cfg['privacy']};c.execute('INSERT INTO lw_attendance VALUES(?,?,?,?,NULL,?,?)',(rid,u['id'],site_id,at,json.dumps(data,ensure_ascii=False),request_id));self.log(c,u['id'],'외근 출근' if external else '출근',rid,None,{'started':at,'site':site['name'],'external':external})
    else:
     if not opened:raise ValueError('출근 기록이 없습니다.')
-    data=json.loads(opened['data']);data['out']=gps;data['outSite']=site['name'];c.execute('UPDATE lw_attendance SET ended=?,data=? WHERE id=? AND ended IS NULL',(at,json.dumps(data,ensure_ascii=False),opened['id']));self.log(c,u['id'],'퇴근',opened['id'],{'ended':None},{'ended':at,'site':site['name']})
+    data=json.loads(opened['data']);data['out']=gps;data['outSite']=('외근 · '+external['place']) if external else site['name'];c.execute('UPDATE lw_attendance SET ended=?,data=? WHERE id=? AND ended IS NULL',(at,json.dumps(data,ensure_ascii=False),opened['id']));self.log(c,u['id'],'외근 퇴근' if external else '퇴근',opened['id'],{'ended':None},{'ended':at,'site':site['name'],'external':external})
  def correct(self,token,rid,started,ended,reason):
   reason=required(reason,'수정 사유');start=datetime.fromisoformat(started);end=datetime.fromisoformat(ended) if ended else None
   if not start.tzinfo or end and not end.tzinfo:raise ValueError('시간대가 필요합니다.')
@@ -207,6 +218,7 @@ class Store:
     start=datetime.fromisoformat(r['started']).astimezone(SEOUL)
     if start.strftime('%Y-%m')!=month:continue
     end=datetime.fromisoformat(r['ended']).astimezone(SEOUL) if r['ended'] else None
-    rows.append({'직원':r['name'],'출근(한국시간)':start.strftime('%Y-%m-%d %H:%M'),'퇴근(한국시간)':end.strftime('%Y-%m-%d %H:%M') if end else '근무 중','근무지':json.loads(r['data'])['siteName'],'총 분':int((end-start).total_seconds()/60) if end else None})
+    data=json.loads(r['data']);external=data.get('in',{}).get('external') or {};out_external=data.get('out',{}).get('external') or {}
+    rows.append({'직원':r['name'],'출근(한국시간)':start.strftime('%Y-%m-%d %H:%M'),'퇴근(한국시간)':end.strftime('%Y-%m-%d %H:%M') if end else '근무 중','근무지':data['siteName'],'총 분':int((end-start).total_seconds()/60) if end else None,'퇴근 장소':data.get('outSite',''),'외근 업무':' / '.join(x for x in [external.get('purpose'),out_external.get('purpose')] if x)})
    self.log(c,u['id'],'엑셀 다운로드',month,None,{'rows':len(rows)});return rows
 
