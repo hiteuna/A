@@ -3,7 +3,7 @@ from lw_store import Store,password_hash
 
 class AttendanceTests(unittest.TestCase):
  def setUp(self):
-  self.folder=tempfile.TemporaryDirectory();self.path=os.path.join(self.folder.name,'test.sqlite');self.s=Store(local=self.path);self.s.initialize();self.s.setup('관리자','admin','test1234','setup','setup');self.admin=self.s.login('admin','test1234');self.s.add_user(self.admin,'직원','staff','staff123','employee');self.staff=self.s.login('staff','staff123');self.s.save_settings(self.admin,{'company':'라이프기획사','gps_accuracy':50,'privacy':'테스트 수집 안내','enabled':True});self.s.save_site(self.admin,{'name':'사무실','lat':37.5,'lng':127.0,'radius':200,'active':True});self.site=self.s.state(self.admin)['sites'][0]['id']
+  self.folder=tempfile.TemporaryDirectory();self.path=os.path.join(self.folder.name,'test.sqlite');self.s=Store(local=self.path);self.s.initialize();self.s.setup('관리자','admin','test1234','setup','setup');self.admin=self.s.login('admin','test1234');self.s.add_user(self.admin,'직원','staff','staff123','employee');self.staff=self.s.login('staff','staff123');self.s.save_settings(self.admin,{'company':'라이프기획사','gps_accuracy':50,'privacy':'테스트 수집 안내','enabled':True});self.s.save_site(self.admin,{'name':'사무실','lat':37.5,'lng':127.0,'radius':200,'active':True});self.site=self.s.state(self.admin)['sites'][0]['id'];self.s.accept_consent(self.staff,self.site,self.s.consent_status(self.staff,self.site)[0])
  def tearDown(self):self.folder.cleanup()
  def loc(self):return {'lat':37.5,'lng':127.0,'accuracy':5,'capturedAt':time.time()*1000}
  def test_password_boundary_and_permissions(self):
@@ -40,7 +40,7 @@ class AttendanceTests(unittest.TestCase):
   with self.assertRaises(ValueError):self.s.state(remembered)
  def test_site_period_diagnostics(self):
   data={'id':self.site,'name':'사무실','lat':37.5,'lng':127.0,'radius':300,'active':True,'to':'2000-01-01'}
-  self.s.save_site(self.admin,data)
+  self.s.save_site(self.admin,data);self.s.accept_consent(self.staff,self.site,self.s.consent_status(self.staff,self.site)[0])
   with self.assertRaisesRegex(ValueError,'종료일'):self.s.punch(self.staff,self.site,'in',self.loc(),True,'expired')
   data['to']=None;self.s.save_site(self.admin,data)
   self.s.punch(self.staff,self.site,'in',self.loc(),True,'permanent')
@@ -53,6 +53,17 @@ class AttendanceTests(unittest.TestCase):
   with self.assertRaises(ValueError):self.s.state(self.admin)
   with self.assertRaises(ValueError):self.s.login('admin','test1234')
   fresh=self.s.login('admin','newpass8');state=self.s.state(fresh);self.assertEqual(len(state['records']),1);self.assertTrue(any(a['action']=='관리자 비밀번호 복구' for a in state['audit']))
+ def test_consent_persists_and_changes_with_location_or_notice(self):
+  self.assertTrue(Store(local=self.path).consent_status(self.staff,self.site)[1])
+  self.s.save_site(self.admin,{'name':'행사장','lat':37.5,'lng':127.0,'radius':200,'active':True})
+  other=next(s['id'] for s in self.s.state(self.admin)['sites'] if s['id']!=self.site)
+  scope,accepted=self.s.consent_status(self.staff,other);self.assertFalse(accepted)
+  with self.assertRaisesRegex(ValueError,'동의'):self.s.punch(self.staff,other,'in',self.loc(),True,'no-saved-consent')
+  self.s.accept_consent(self.staff,other,scope)
+  self.assertFalse(self.s.consent_status(self.staff,self.site)[1])
+  self.s.save_settings(self.admin,{'company':'라이프기획사','gps_accuracy':50,'privacy':'변경된 안내','enabled':True})
+  self.assertFalse(self.s.consent_status(self.staff,other)[1])
+  with self.assertRaisesRegex(ValueError,'변경'):self.s.accept_consent(self.staff,other,scope)
 
 if __name__=='__main__':unittest.main()
 
