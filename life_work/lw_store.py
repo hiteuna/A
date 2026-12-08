@@ -88,14 +88,14 @@ class Store:
    c.lock()
    if c.execute('SELECT id FROM lw_users LIMIT 1').fetchone():raise ValueError('이미 관리자 등록이 완료되었습니다.')
    rid=uid();c.execute('INSERT INTO lw_users VALUES(?,?,?,?,?,1)',(rid,name,email,digest,'admin'));self.log(c,rid,'관리자 등록',rid,None,{'name':name,'email':email})
- def login(self,email,pw):
+ def login(self,email,pw,remember=False):
   email=str(email).strip().lower()[:200];token=None
   with self.db() as c:
    c.lock();c.execute('DELETE FROM lw_sessions WHERE expires<?',(time.time(),));a=c.execute('SELECT * FROM lw_attempts WHERE email=?',(email,)).fetchone()
    if a and a['until_at']>time.time() and a['n']>=8:raise ValueError('로그인 시도가 많습니다. 15분 후 다시 시도해주세요.')
    u=c.execute('SELECT * FROM lw_users WHERE email=?',(email,)).fetchone();encoded=u['password'] if u else 'dummy:'+('0'*64)
    if verify(str(pw)[:201],encoded) and u and u['active']:
-    token=secrets.token_urlsafe(32);c.execute('INSERT INTO lw_sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],time.time()+28800));c.execute('DELETE FROM lw_attempts WHERE email=?',(email,))
+    token=secrets.token_urlsafe(32);c.execute('INSERT INTO lw_sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],time.time()+(30*86400 if remember else 28800)));c.execute('DELETE FROM lw_attempts WHERE email=?',(email,))
    else:
     n=a['n']+1 if a and a['until_at']>time.time() else 1;until=a['until_at'] if a and a['until_at']>time.time() else time.time()+900
     c.execute('INSERT INTO lw_attempts VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET n=excluded.n,until_at=excluded.until_at',(email,n,until))
@@ -160,7 +160,9 @@ class Store:
    r=c.execute('SELECT data FROM lw_sites WHERE id=?',(site_id,)).fetchone()
    if not r:raise ValueError('근무지를 선택해주세요.')
    site=json.loads(r['data']);today=datetime.now(SEOUL).date().isoformat()
-   if not site['active'] or site['from'] and today<site['from'] or site['to'] and today>site['to']:raise ValueError('사용할 수 없는 근무지입니다.')
+   if not site['active']:raise ValueError('사용 중지된 근무지입니다. 관리자에게 근무지 사용을 켜 달라고 요청해주세요.')
+   if site['from'] and today<site['from']:raise ValueError('근무지 사용 시작일은 '+site['from']+'입니다. 관리자에게 사용 기간을 확인해주세요.')
+   if site['to'] and today>site['to']:raise ValueError('근무지 사용 종료일('+site['to']+')이 지났습니다. 관리자에게 사용 기간을 확인해주세요.')
    gps={'lat':number(loc.get('lat'),-90,90,'위도'),'lng':number(loc.get('lng'),-180,180,'경도'),'accuracy':number(loc.get('accuracy'),0,cfg['gps_accuracy'],'GPS 오차'),'captured_at':number(loc.get('capturedAt'),time.time()*1000-60000,time.time()*1000+5000,'위치 확인 시각'),'consent_at':now()}
    if distance(gps,site)+gps['accuracy']>site['radius']:raise ValueError('근무지 반경 밖이거나 GPS 오차가 큽니다. 실외에서 다시 시도해주세요.')
    required(request_id,'요청 식별자');opened=c.execute('SELECT * FROM lw_attendance WHERE user_id=? AND ended IS NULL',(u['id'],)).fetchone();at=now()
