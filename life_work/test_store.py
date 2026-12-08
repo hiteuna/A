@@ -1,0 +1,34 @@
+import tempfile,unittest,time,os
+from lw_store import Store,password_hash
+
+class AttendanceTests(unittest.TestCase):
+ def setUp(self):
+  self.folder=tempfile.TemporaryDirectory();self.path=os.path.join(self.folder.name,'test.sqlite');self.s=Store(local=self.path);self.s.initialize();self.s.setup('관리자','admin','test1234','setup','setup');self.admin=self.s.login('admin','test1234');self.s.add_user(self.admin,'직원','staff','staff123','employee');self.staff=self.s.login('staff','staff123');self.s.save_settings(self.admin,{'company':'라이프기획사','gps_accuracy':50,'privacy':'테스트 수집 안내','enabled':True});self.s.save_site(self.admin,{'name':'사무실','lat':37.5,'lng':127.0,'radius':200,'active':True});self.site=self.s.state(self.admin)['sites'][0]['id']
+ def tearDown(self):self.folder.cleanup()
+ def loc(self):return {'lat':37.5,'lng':127.0,'accuracy':5,'capturedAt':time.time()*1000}
+ def test_password_boundary_and_permissions(self):
+  with self.assertRaises(ValueError):password_hash('1234567')
+  self.assertTrue(password_hash('12345678'))
+  with self.assertRaises(ValueError):self.s.save_settings(self.staff,{'company':'x','gps_accuracy':20,'privacy':'x','enabled':True})
+  state=self.s.state(self.staff);self.assertEqual(len(state['users']),1);self.assertEqual(state['audit'],[])
+ def test_gps_duplicate_punch_and_restart(self):
+  with self.assertRaises(ValueError):self.s.punch(self.staff,self.site,'in',{**self.loc(),'lat':38},True,'bad')
+  with self.assertRaises(ValueError):self.s.punch(self.staff,self.site,'in',self.loc(),False,'no-consent')
+  with self.assertRaises(ValueError):self.s.punch(self.staff,self.site,'in',{**self.loc(),'capturedAt':0},True,'stale')
+  self.s.punch(self.staff,self.site,'in',self.loc(),True,'start')
+  with self.assertRaises(ValueError):self.s.punch(self.staff,self.site,'in',self.loc(),True,'duplicate')
+  self.s.punch(self.staff,self.site,'out',self.loc(),True,'end')
+  records=Store(local=self.path).state(self.admin)['records'];self.assertEqual(len(records),1);self.assertTrue(records[0]['ended'])
+  self.s.correct(self.admin,records[0]['id'],'2026-12-08T09:00:00+09:00','2026-12-08T18:00:00+09:00','관리자 확인')
+  state=self.s.state(self.admin);self.assertTrue(any(x['action']=='근태 수정' and x['before_data'] for x in state['audit']));self.assertEqual(self.s.export(self.admin,'2026-12')[0]['총 분'],540)
+  with self.assertRaises(ValueError):self.s.export(self.staff,'2026-12')
+ def test_revocation_and_password(self):
+  self.s.change_password(self.staff,'staff123','changed8')
+  with self.assertRaises(ValueError):self.s.state(self.staff)
+  token=self.s.login('staff','changed8');member=self.s.state(token)['user'];self.s.active(self.admin,member['id'],False)
+  with self.assertRaises(ValueError):self.s.state(token)
+ def test_missing_database_fails_closed(self):
+  with self.assertRaises(ValueError):Store()
+
+if __name__=='__main__':unittest.main()
+
