@@ -12,12 +12,16 @@ CREATE TABLE IF NOT EXISTS lw_users(id TEXT PRIMARY KEY,name TEXT NOT NULL,email
 CREATE TABLE IF NOT EXISTS lw_sessions(token TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires DOUBLE PRECISION NOT NULL);
 CREATE TABLE IF NOT EXISTS lw_attempts(email TEXT PRIMARY KEY,n INTEGER NOT NULL,until_at DOUBLE PRECISION NOT NULL);
 CREATE TABLE IF NOT EXISTS lw_sites(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lw_consents(user_id TEXT PRIMARY KEY,scope TEXT NOT NULL,accepted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lw_attendance(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,site_id TEXT NOT NULL,started TEXT NOT NULL,ended TEXT,data TEXT NOT NULL,request_id TEXT UNIQUE NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS lw_one_open ON lw_attendance(user_id) WHERE ended IS NULL;
 CREATE INDEX IF NOT EXISTS lw_user_started ON lw_attendance(user_id,started);
 CREATE TABLE IF NOT EXISTS lw_audit(id TEXT PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,entity TEXT NOT NULL,before_data TEXT,after_data TEXT,created TEXT NOT NULL);
 '''
-TABLES=('lw_settings','lw_users','lw_sessions','lw_attempts','lw_sites','lw_attendance','lw_audit')
+TABLES=('lw_settings','lw_users','lw_sessions','lw_attempts','lw_sites','lw_consents','lw_attendance','lw_audit')
+def consent_scope(site,cfg):
+ data={'site':site['id'],'lat':site['lat'],'lng':site['lng'],'radius':site['radius'],'privacy':cfg['privacy'],'accuracy':cfg['gps_accuracy']}
+ return hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 def now():return datetime.now(timezone.utc).isoformat()
 def uid():return str(uuid.uuid4())
 def required(v,label):
@@ -125,6 +129,20 @@ class Store:
   new={'company':required(cfg['company'],'회사명'),'gps_accuracy':number(cfg['gps_accuracy'],1,1000,'GPS 허용 오차'),'privacy':required(cfg['privacy'],'위치정보 안내'),'enabled':bool(cfg['enabled'])}
   with self.db() as c:
    u=self.user(c,token,True);old=json.loads(c.lock()['data']);c.execute('UPDATE lw_settings SET data=? WHERE id=1',(json.dumps(new,ensure_ascii=False),));self.log(c,u['id'],'출퇴근 설정 변경','settings',old,new)
+ def consent_status(self,token,site_id):
+  with self.db() as c:
+   u=self.user(c,token);r=c.execute('SELECT data FROM lw_sites WHERE id=?',(site_id,)).fetchone()
+   if not r:raise ValueError('근무지를 선택해주세요.')
+   cfg=json.loads(c.execute('SELECT data FROM lw_settings WHERE id=1').fetchone()['data']);scope=consent_scope({'id':site_id,**json.loads(r['data'])},cfg)
+   saved=c.execute('SELECT scope FROM lw_consents WHERE user_id=?',(u['id'],)).fetchone()
+   return scope,bool(saved and saved['scope']==scope)
+ def accept_consent(self,token,site_id,expected_scope):
+  with self.db() as c:
+   u=self.user(c,token);cfg=json.loads(c.lock()['data']);r=c.execute('SELECT data FROM lw_sites WHERE id=?',(site_id,)).fetchone()
+   if not r:raise ValueError('근무지를 선택해주세요.')
+   site={'id':site_id,**json.loads(r['data'])};scope=consent_scope(site,cfg)
+   if scope!=expected_scope:raise ValueError('위치정보 안내가 변경되었습니다. 새로고침 후 다시 확인해주세요.')
+   c.execute('INSERT INTO lw_consents VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET scope=excluded.scope,accepted_at=excluded.accepted_at',(u['id'],scope,now()));self.log(c,u['id'],'위치정보 수집 동의',site_id,None,{'scope':scope,'site':site['name'],'privacy':cfg['privacy']})
  def save_site(self,token,data):
   site={'name':required(data['name'],'근무지명'),'lat':number(data['lat'],-90,90,'위도'),'lng':number(data['lng'],-180,180,'경도'),'radius':number(data['radius'],1,10000,'반경'),'from':data.get('from'),'to':data.get('to'),'active':bool(data.get('active',True))}
   for k in ('from','to'):
@@ -160,6 +178,8 @@ class Store:
    r=c.execute('SELECT data FROM lw_sites WHERE id=?',(site_id,)).fetchone()
    if not r:raise ValueError('근무지를 선택해주세요.')
    site=json.loads(r['data']);today=datetime.now(SEOUL).date().isoformat()
+   saved=c.execute('SELECT scope FROM lw_consents WHERE user_id=?',(u['id'],)).fetchone()
+   if not saved or saved['scope']!=consent_scope({'id':site_id,**site},cfg):raise ValueError('이 근무지의 위치정보 수집 안내를 확인하고 동의해주세요.')
    if not site['active']:raise ValueError('사용 중지된 근무지입니다. 관리자에게 근무지 사용을 켜 달라고 요청해주세요.')
    if site['from'] and today<site['from']:raise ValueError('근무지 사용 시작일은 '+site['from']+'입니다. 관리자에게 사용 기간을 확인해주세요.')
    if site['to'] and today>site['to']:raise ValueError('근무지 사용 종료일('+site['to']+')이 지났습니다. 관리자에게 사용 기간을 확인해주세요.')
