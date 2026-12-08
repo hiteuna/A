@@ -8,9 +8,9 @@ Streamlit Community Cloud 내부 파일은 영구 보관이 보장되지 않아 
 
 앱 진입 파일 `life_work/app.py`, 같은 폴더에 requirements.txt와 lw_store.py, gps_component/index.html을 함께 배포합니다. 저장소는 별도 `life-work-attendance` 브랜치를 사용합니다.
 
-Streamlit 앱의 비공개 Secrets에 `LIFE_DATABASE_URL` 또는 `DATABASE_URL`을 입력합니다. 기존 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` 형식도 지원합니다. 비밀값을 소스에 넣지 마세요. 연결된 다른 앱의 설정을 자동으로 읽거나 복사하지 않습니다.
+Streamlit 앱의 비공개 Secrets에 출퇴근 전용 데이터베이스의 `LIFE_DATABASE_URL` 또는 `DATABASE_URL`을 입력합니다. `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` 형식도 지원합니다. 소담 앱의 연결 정보와 데이터베이스는 사용하지 않습니다. 비밀값을 소스에 넣지 마세요.
 
-첫 관리자 생성에는 `LIFE_SETUP_KEY`를 설정해야 합니다. 기존 관리자 비밀설정 `ADMIN_PASSWORD`를 전달한 경우 초기 설정 키로 사용할 수 있습니다. 앱 로그인 비밀번호는 별도로 설정합니다. 키는 직원에게 공유하지 않습니다.
+첫 관리자 생성에는 출퇴근 전용 `LIFE_SETUP_KEY`를 설정해야 합니다. 다른 앱의 관리자 비밀번호는 재사용하지 않습니다. 앱 로그인 비밀번호는 별도로 설정합니다. 키는 직원에게 공유하지 않습니다.
 
 DB에서 `lifework` 전용 스키마와 `lw_` 테이블을 만듭니다. 기존 `sodam` 등 다른 스키마에 접근하거나 변경하지 않습니다. 초기 연결 계정에는 전용 스키마 생성·관리 권한이 필요합니다. 기존 앱의 DB 로그인 권한이 제한되어 있으면 DB 관리 콘솔에서 전용 스키마와 권한을 준비해야 합니다. 런타임 권한 최소화는 운영 전 추가 적용이 필요합니다.
 
