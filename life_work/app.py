@@ -48,7 +48,7 @@ try:url=connection_url()
 except Exception:url=''
 if not url:
  st.info('온라인 저장소 연결 준비 중입니다. 출퇴근 기록을 잃지 않도록 영구 저장소가 연결되기 전에는 기록을 받지 않습니다.')
- st.write('관리자는 앱의 Settings → Secrets에서 기존 PostgreSQL 연결 정보를 설정해주세요. 직원은 이 설정을 할 필요가 없습니다.')
+ st.write('출퇴근 전용 저장소를 준비하고 있습니다. 직원은 별도의 설치나 서버 설정을 하지 않아도 됩니다.')
  st.caption('필요한 설정: LIFE_DATABASE_URL 또는 DATABASE_URL. 기존 DB_HOST·DB_PORT·DB_NAME·DB_USER·DB_PASSWORD 형식도 지원합니다. 첫 관리자 등록에는 LIFE_SETUP_KEY를 사용합니다.')
  st.stop()
 try:store=get_store(url)
@@ -68,7 +68,7 @@ except Exception as exc:
  st.stop()
 if store.needs_setup():
  st.subheader('첫 관리자 등록')
- setup_key=str(setting('LIFE_SETUP_KEY',setting('ADMIN_PASSWORD')))
+ setup_key=str(setting('LIFE_SETUP_KEY'))
  if not setup_key:st.info('관리자가 Settings → Secrets에 LIFE_SETUP_KEY를 설정해야 합니다. 이 키는 직원에게 전달하지 마세요.');st.stop()
  with st.form('setup'):
   name=st.text_input('관리자 이름');email=st.text_input('로그인 아이디');pw=st.text_input('비밀번호 (8자 이상)',type='password');key=st.text_input('초기 설정 키',type='password')
