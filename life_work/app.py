@@ -8,7 +8,8 @@ ROOT=Path(__file__).parent
 sys.path.insert(0,str(ROOT))
 from lw_store import Store,SEOUL
 
-st.set_page_config(page_title='LIFE WORK · 라이프기획사',page_icon='🕘',layout='wide')
+st.set_page_config(page_title='LIFE WORK · 라이프기획사',page_icon='🕘',layout='wide',initial_sidebar_state='collapsed')
+st.markdown('''<style>@media(max-width:640px){.block-container{padding:1rem!important;padding-bottom:3rem!important}h1{font-size:1.6rem!important}div.stButton>button{width:100%;min-height:52px}input,textarea{font-size:16px!important}div[data-testid="stMetric"]{padding:12px!important}}</style>''',unsafe_allow_html=True)
 st.markdown('''<style>.block-container{max-width:1200px;padding-top:2rem}h1{font-size:2rem!important}div.stButton>button{min-height:48px}div[data-testid="stMetric"]{background:var(--secondary-background-color);padding:16px;border-radius:12px}div.stForm{border-radius:14px}</style>''',unsafe_allow_html=True)
 bridge=components.declare_component('life_work_gps',path=str(ROOT/'gps_component'))
 def storage_command(action,token=''):
@@ -34,7 +35,7 @@ def do(fn,message='저장했습니다.'):
 def show_time(value):
  return datetime.fromisoformat(value).astimezone(SEOUL).strftime('%Y-%m-%d %H:%M') if value else '—'
 def workbook(rows):
- columns=['직원','출근(한국시간)','퇴근(한국시간)','근무지','총 분']
+ columns=['직원','출근(한국시간)','퇴근(한국시간)','근무지','총 분','퇴근 장소','외근 업무']
  def cell(v):
   if isinstance(v,(int,float)):return '<c><v>'+str(v)+'</v></c>'
   clean=''.join(c for c in str(v if v is not None else '') if ord(c)>=32 or c in '\n\t\r')
@@ -141,14 +142,24 @@ if page=='출퇴근':
  sites=[s for s in state['sites'] if s['active'] and (not s.get('from') or s['from']<=today) and (not s.get('to') or today<=s['to'])]
  if not cfg['enabled']:st.info('관리자가 근무지와 위치정보 안내·GPS 기준을 먼저 설정해주세요.')
  if not sites:st.info('오늘 사용할 수 있는 근무지가 없습니다. 관리자에게 근무지 사용 여부와 시작·종료일을 확인해주세요.');st.stop()
- site=st.selectbox('오늘의 근무지',sites,format_func=site_label)
+ previous_external=opened['data'].get('in',{}).get('external') if opened else None
+ mode=st.radio('근무 방식',['사무실·등록 근무지','외근'],index=1 if previous_external else 0,horizontal=True)
+ site=st.selectbox('소속 근무지' if mode=='외근' else '오늘의 근무지',sites,format_func=site_label)
+ external=None
+ if mode=='외근':
+  st.info('외근은 사무실 반경 300m 밖에서도 기록할 수 있습니다. 출퇴근 시점의 현재 위치를 확인합니다.')
+  place=st.text_input('외근 장소',value=previous_external['place'] if previous_external else '',placeholder='예: 행사장 이름 또는 방문 업체',max_chars=200)
+  purpose=st.text_input('외근 업무 내용',value=previous_external['purpose'] if previous_external else '',placeholder='예: 행사 운영, 거래처 방문',max_chars=1000)
+  if not place.strip() or not purpose.strip():st.caption('외근 장소와 업무 내용을 입력하면 출퇴근 버튼이 나타납니다.');st.stop()
+  external={'place':place.strip(),'purpose':purpose.strip()}
  with st.expander('위치정보 수집 안내',expanded=True):st.write(cfg['privacy'] or '관리자 안내 미등록');st.caption('출퇴근 시점에만 위도·경도·오차와 시각을 저장합니다. 상시 추적하지 않습니다.')
- scope,consent=store.consent_status(token,site['id'])
+ if external:st.caption('외근 위치정보 안내: 사무실 반경 제한 없이 현재 위치·외근 장소·업무 내용을 서버에 저장하고 관리자에게 표시합니다. 상시 추적하지 않습니다.')
+ scope,consent=store.consent_status(token,site['id'],external)
  if consent:st.caption('이 근무지의 위치정보 수집에 동의한 상태입니다. 같은 근무지에서는 다시 동의하지 않아도 됩니다.')
  else:
   st.info('처음 이용하거나 근무지·위치정보 안내가 변경되면 동의가 필요합니다.')
-  if st.button('위치정보 수집에 동의하고 계속하기'):do(lambda:store.accept_consent(token,site['id'],scope),'이 근무지에 대한 동의를 저장했습니다.')
- kind='out' if opened else 'in';context=(site['id'],kind,consent)
+  if st.button('위치정보 수집에 동의하고 계속하기'):do(lambda:store.accept_consent(token,site['id'],scope,external),'이 근무지에 대한 동의를 저장했습니다.')
+ kind='out' if opened else 'in';context=(site['id'],kind,consent,scope,external['purpose'] if external else '')
  if st.session_state.get('punch_context')!=context:st.session_state['punch_context']=context;st.session_state['punch_nonce']=secrets.token_urlsafe(24)
  nonce=st.session_state.setdefault('punch_nonce',secrets.token_urlsafe(24))
  gps=bridge
@@ -158,15 +169,27 @@ if page=='출퇴근':
   if value.get('error'):st.error(value['error'])
   else:
    try:
-    store.punch(token,site['id'],kind,value,consent,nonce);st.session_state.pop('punch_nonce',None);st.session_state['notice']='퇴근을 기록했습니다.' if opened else '출근을 기록했습니다.';st.rerun()
+    store.punch(token,site['id'],kind,value,consent,nonce,external);st.session_state.pop('punch_nonce',None);st.session_state['notice']='퇴근을 기록했습니다.' if opened else '출근을 기록했습니다.';st.rerun()
    except ValueError as e:st.error(str(e))
    except Exception:st.error('기록하지 못했습니다. 새로고침 후 현재 상태를 확인해주세요.')
  st.caption('PC와 휴대폰 모두 위치 접근을 허용해주세요. PC는 위치 오차가 커 인증에 실패할 수 있습니다.')
+ with st.expander('휴대폰 홈 화면에 추가하기'):
+  st.write('아이폰: Safari에서 이 사이트를 열고 공유 → 홈 화면에 추가를 선택하세요.')
+  st.write('안드로이드: Chrome에서 이 사이트를 열고 메뉴(⋮) → 홈 화면에 추가를 선택하세요.')
+  st.caption('홈 화면 아이콘으로 바로 접속할 수 있습니다. 인터넷 연결이 필요합니다. 개인 휴대폰에서는 로그인 유지를 체크하세요.')
  if is_admin:
   st.subheader('팀 최근 기록');st.dataframe([{'직원':names.get(r['user_id'],'직원'),'근무지':r['data']['siteName'],'출근':show_time(r['started']),'퇴근':show_time(r['ended'])} for r in state['records'][:20]],hide_index=True,use_container_width=True)
 elif page=='출퇴근 기록':
  month=st.date_input('조회 월',value=datetime.now(SEOUL).date()).strftime('%Y-%m');rows=[r for r in state['records'] if datetime.fromisoformat(r['started']).astimezone(SEOUL).strftime('%Y-%m')==month]
- st.dataframe([{'직원':names.get(r['user_id'],'직원'),'근무지':r['data']['siteName'],'출근':show_time(r['started']),'퇴근':show_time(r['ended']),'수정 여부':'수정' if r['data'].get('corrected') else '원본'} for r in rows],hide_index=True,use_container_width=True)
+ st.dataframe([{'직원':names.get(r['user_id'],'직원'),'출근 장소':r['data']['siteName'],'퇴근 장소':r['data'].get('outSite','—'),'외근 업무':r['data'].get('in',{}).get('external',{}).get('purpose','') if r['data'].get('in',{}).get('external') else '', '출근':show_time(r['started']),'퇴근':show_time(r['ended']),'수정 여부':'수정' if r['data'].get('corrected') else '원본'} for r in rows],hide_index=True,use_container_width=True)
+ if is_admin and rows:
+  with st.expander('외근 위치와 업무 확인'):
+   for r in rows:
+    for label,point in [('출근',r['data'].get('in',{})),('퇴근',r['data'].get('out',{}))]:
+     ext=point.get('external')
+     if ext:
+      st.write(names.get(r['user_id'],'직원')+' · '+label+' · '+ext['place']+' · '+ext['purpose'])
+      st.caption('위도 '+str(point['lat'])+' / 경도 '+str(point['lng'])+' / 오차 '+str(point['accuracy'])+'m')
  if is_admin:
   if st.button('엑셀 파일 준비'):
    try:st.session_state['excel']=(month,workbook(store.export(token,month)))
