@@ -95,10 +95,13 @@ if page=='출퇴근':
  site=st.selectbox('오늘의 근무지',sites,format_func=lambda s:s['name'])
  with st.expander('위치정보 수집 안내',expanded=True):st.write(cfg['privacy'] or '관리자 안내 미등록');st.caption('출퇴근 시점에만 위도·경도·오차와 시각을 저장합니다. 상시 추적하지 않습니다.')
  consent=st.checkbox('위치정보 수집 안내를 확인하고 동의합니다.')
- nonce=st.session_state.setdefault('punch_nonce',secrets.token_urlsafe(24));kind='out' if opened else 'in'
+ kind='out' if opened else 'in';context=(site['id'],kind,consent)
+ if st.session_state.get('punch_context')!=context:st.session_state['punch_context']=context;st.session_state['punch_nonce']=secrets.token_urlsafe(24)
+ nonce=st.session_state.setdefault('punch_nonce',secrets.token_urlsafe(24))
  gps=components.declare_component('life_work_gps',path=str(ROOT/'gps_component'))
  value=gps(nonce=nonce,kind=kind,label='퇴근하기' if opened else '출근하기',enabled=bool(consent and cfg['enabled']),key='gps_'+nonce,default=None)
- if value and value.get('nonce')==nonce and value.get('kind')==kind:
+ if value and value.get('nonce')==nonce and value.get('kind')==kind and value.get('attempt') and value.get('attempt')!=st.session_state.get('handled_attempt'):
+  st.session_state['handled_attempt']=value['attempt']
   if value.get('error'):st.error(value['error'])
   else:
    try:
