@@ -1,0 +1,160 @@
+from pathlib import Path
+import sys,secrets,io,zipfile,html
+from datetime import datetime,date
+from zoneinfo import ZoneInfo
+import streamlit as st
+import streamlit.components.v1 as components
+ROOT=Path(__file__).parent
+sys.path.insert(0,str(ROOT))
+from lw_store import Store,SEOUL
+
+st.set_page_config(page_title='LIFE WORK · 라이프기획사',page_icon='🕘',layout='wide')
+st.markdown('''<style>.block-container{max-width:1200px;padding-top:2rem}h1{font-size:2rem!important}div.stButton>button{min-height:48px}div[data-testid="stMetric"]{background:#eef4ee;padding:16px;border-radius:12px}div.stForm{border-radius:14px}</style>''',unsafe_allow_html=True)
+def setting(key,default=''):
+ try:return st.secrets.get(key,default)
+ except Exception:return default
+def connection_url():
+ url=str(setting('LIFE_DATABASE_URL',setting('DATABASE_URL')))
+ if url:return url
+ pw=str(setting('DB_PASSWORD'))
+ if not pw:return ''
+ from psycopg.conninfo import make_conninfo
+ return make_conninfo(host=str(setting('DB_HOST')),port=int(setting('DB_PORT',5432)),dbname=str(setting('DB_NAME','postgres')),user=str(setting('DB_USER')),password=pw,sslmode='require')
+@st.cache_resource
+def get_store(url):
+ store=Store(url=url);store.initialize();return store
+def do(fn,message='저장했습니다.'):
+ try:fn();st.session_state['notice']=message;st.rerun()
+ except ValueError as e:st.error(str(e))
+ except Exception:st.error('저장하지 못했습니다. 중복 아이디 또는 서버 연결 상태를 확인해주세요.')
+def show_time(value):
+ return datetime.fromisoformat(value).astimezone(SEOUL).strftime('%Y-%m-%d %H:%M') if value else '—'
+def workbook(rows):
+ columns=['직원','출근(한국시간)','퇴근(한국시간)','근무지','총 분']
+ def cell(v):
+  if isinstance(v,(int,float)):return '<c><v>'+str(v)+'</v></c>'
+  clean=''.join(c for c in str(v if v is not None else '') if ord(c)>=32 or c in '\n\t\r')
+  return '<c t="inlineStr"><is><t xml:space="preserve">'+html.escape(clean)+'</t></is></c>'
+ ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';rel='http://schemas.openxmlformats.org/package/2006/relationships';office='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+ files={'[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>','_rels/.rels':f'<Relationships xmlns="{rel}"><Relationship Id="rId1" Type="{office}/officeDocument" Target="xl/workbook.xml"/></Relationships>','xl/workbook.xml':f'<workbook xmlns="{ns}" xmlns:r="{office}"><sheets><sheet name="출퇴근" sheetId="1" r:id="rId1"/></sheets></workbook>','xl/_rels/workbook.xml.rels':f'<Relationships xmlns="{rel}"><Relationship Id="rId1" Type="{office}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>','xl/worksheets/sheet1.xml':f'<worksheet xmlns="{ns}"><sheetData>'+''.join('<row>'+''.join(cell(v) for v in r)+'</row>' for r in [columns]+[[r[k] for k in columns] for r in rows])+'</sheetData></worksheet>'}
+ out=io.BytesIO()
+ with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+  for k,v in files.items():z.writestr(k,'<?xml version="1.0" encoding="UTF-8"?>'+v)
+ return out.getvalue()
+
+st.title('LIFE WORK')
+st.caption('라이프기획사 · 간편 출퇴근 관리')
+try:url=connection_url()
+except Exception:url=''
+if not url:
+ st.info('온라인 저장소 연결 준비 중입니다. 출퇴근 기록을 잃지 않도록 영구 저장소가 연결되기 전에는 기록을 받지 않습니다.')
+ st.write('관리자는 앱의 Settings → Secrets에서 기존 PostgreSQL 연결 정보를 설정해주세요. 직원은 이 설정을 할 필요가 없습니다.')
+ st.caption('필요한 설정: LIFE_DATABASE_URL 또는 DATABASE_URL. 기존 DB_HOST·DB_PORT·DB_NAME·DB_USER·DB_PASSWORD 형식도 지원합니다. 첫 관리자 등록에는 LIFE_SETUP_KEY를 사용합니다.')
+ st.stop()
+try:store=get_store(url)
+except Exception:
+ st.error('저장소에 연결하거나 전용 테이블을 준비하지 못했습니다. 연결 정보와 lifework 스키마 생성 권한을 확인해주세요. 임시 저장으로 대체하지 않습니다.')
+ st.stop()
+if store.needs_setup():
+ st.subheader('첫 관리자 등록')
+ setup_key=str(setting('LIFE_SETUP_KEY',setting('ADMIN_PASSWORD')))
+ if not setup_key:st.info('관리자가 Settings → Secrets에 LIFE_SETUP_KEY를 설정해야 합니다. 이 키는 직원에게 전달하지 마세요.');st.stop()
+ with st.form('setup'):
+  name=st.text_input('관리자 이름');email=st.text_input('로그인 아이디');pw=st.text_input('비밀번호 (8자 이상)',type='password');key=st.text_input('초기 설정 키',type='password')
+  submitted=st.form_submit_button('관리자 등록',type='primary')
+ if submitted:do(lambda:store.setup(name,email,pw,key,setup_key),'관리자가 등록되었습니다. 로그인해주세요.')
+ st.stop()
+if 'notice' in st.session_state:st.success(st.session_state.pop('notice'))
+token=st.session_state.get('auth','')
+try:state=store.state(token) if token else None
+except ValueError:state=None;st.session_state.pop('auth',None)
+except Exception:st.error('서버 연결에 실패했습니다. 잠시 후 새로고침해주세요.');st.stop()
+if not state:
+ with st.form('login'):
+  st.subheader('로그인');email=st.text_input('아이디');pw=st.text_input('비밀번호',type='password');submitted=st.form_submit_button('로그인',type='primary')
+ if submitted:
+  try:st.session_state['auth']=store.login(email,pw);st.rerun()
+  except ValueError as e:st.error(str(e))
+  except Exception:st.error('서버 연결을 확인해주세요.')
+ st.caption('관리자가 발급한 계정으로 로그인하세요. 새로고침하거나 브라우저 연결이 끊어지면 다시 로그인이 필요할 수 있습니다.')
+ st.stop()
+u=state['user'];is_admin=u['role']=='admin';names={x['id']:x['name'] for x in state['users']};cfg=state['settings']
+with st.sidebar:
+ st.subheader(cfg['company']);st.write(u['name']+' · '+('관리자' if is_admin else '직원'))
+ page=st.radio('메뉴',['출퇴근','출퇴근 기록']+(['직원 관리','근무지 관리','출퇴근 설정','수정 이력'] if is_admin else [])+['내 계정'])
+ if st.button('로그아웃'):
+  store.logout(token);st.session_state.clear();st.rerun()
+ st.caption('한국 시간 · 서버 저장')
+if page=='출퇴근':
+ mine=[r for r in state['records'] if r['user_id']==u['id']];opened=next((r for r in mine if not r['ended']),None)
+ a,b=st.columns(2);a.metric('내 상태','근무 중' if opened else '근무 시작 전');b.metric('현재 근무 중',str(sum(1 for r in state['records'] if not r['ended']))+'명' if is_admin else ('출근 '+show_time(opened['started']) if opened else '—'))
+ st.subheader('퇴근하기' if opened else '출근하기');st.write(datetime.now(SEOUL).strftime('%Y년 %m월 %d일 %H:%M'))
+ sites=[s for s in state['sites'] if s['active']]
+ if not cfg['enabled']:st.info('관리자가 근무지와 위치정보 안내·GPS 기준을 먼저 설정해주세요.')
+ if not sites:st.info('등록된 근무지가 없습니다. 관리자에게 알려주세요.');st.stop()
+ site=st.selectbox('오늘의 근무지',sites,format_func=lambda s:s['name'])
+ with st.expander('위치정보 수집 안내',expanded=True):st.write(cfg['privacy'] or '관리자 안내 미등록');st.caption('출퇴근 시점에만 위도·경도·오차와 시각을 저장합니다. 상시 추적하지 않습니다.')
+ consent=st.checkbox('위치정보 수집 안내를 확인하고 동의합니다.')
+ nonce=st.session_state.setdefault('punch_nonce',secrets.token_urlsafe(24));kind='out' if opened else 'in'
+ gps=components.declare_component('life_work_gps',path=str(ROOT/'gps_component'))
+ value=gps(nonce=nonce,kind=kind,label='퇴근하기' if opened else '출근하기',enabled=bool(consent and cfg['enabled']),key='gps_'+nonce,default=None)
+ if value and value.get('nonce')==nonce and value.get('kind')==kind:
+  if value.get('error'):st.error(value['error'])
+  else:
+   try:
+    store.punch(token,site['id'],kind,value,consent,nonce);st.session_state.pop('punch_nonce',None);st.session_state['notice']='퇴근을 기록했습니다.' if opened else '출근을 기록했습니다.';st.rerun()
+   except ValueError as e:st.error(str(e))
+   except Exception:st.error('기록하지 못했습니다. 새로고침 후 현재 상태를 확인해주세요.')
+ st.caption('휴대폰 위치 권한을 허용해주세요. 실내에서는 GPS 오차로 인증이 실패할 수 있습니다.')
+ if is_admin:
+  st.subheader('팀 최근 기록');st.dataframe([{'직원':names.get(r['user_id'],'직원'),'근무지':r['data']['siteName'],'출근':show_time(r['started']),'퇴근':show_time(r['ended'])} for r in state['records'][:20]],hide_index=True,use_container_width=True)
+elif page=='출퇴근 기록':
+ month=st.date_input('조회 월',value=datetime.now(SEOUL).date()).strftime('%Y-%m');rows=[r for r in state['records'] if datetime.fromisoformat(r['started']).astimezone(SEOUL).strftime('%Y-%m')==month]
+ st.dataframe([{'직원':names.get(r['user_id'],'직원'),'근무지':r['data']['siteName'],'출근':show_time(r['started']),'퇴근':show_time(r['ended']),'수정 여부':'수정' if r['data'].get('corrected') else '원본'} for r in rows],hide_index=True,use_container_width=True)
+ if is_admin:
+  if st.button('엑셀 파일 준비'):
+   try:st.session_state['excel']=(month,workbook(store.export(token,month)))
+   except Exception:st.error('내보내기에 실패했습니다.')
+  if st.session_state.get('excel',('',))[0]==month:st.download_button('엑셀 다운로드',st.session_state['excel'][1],file_name='life-work-'+month+'.xlsx',mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  if rows:
+   with st.expander('기록 수정'):
+    selected=st.selectbox('수정할 기록',rows,format_func=lambda r:names.get(r['user_id'],'직원')+' · '+show_time(r['started']))
+    with st.form('correct'):
+     started=st.text_input('출근 (한국 시간: YYYY-MM-DD HH:MM)',value=show_time(selected['started']));ended=st.text_input('퇴근 (비우면 근무 중)',value=show_time(selected['ended']) if selected['ended'] else '');reason=st.text_input('수정 사유');submit=st.form_submit_button('수정 저장')
+    if submit:
+     def save():
+      s=datetime.strptime(started,'%Y-%m-%d %H:%M').replace(tzinfo=SEOUL).isoformat();e=datetime.strptime(ended,'%Y-%m-%d %H:%M').replace(tzinfo=SEOUL).isoformat() if ended.strip() else None;store.correct(token,selected['id'],s,e,reason)
+     do(save,'수정 이력을 저장했습니다.')
+ st.caption('최근 2,000건 표시. 관리자 엑셀은 해당 월 전체 기록을 조회합니다.')
+elif page=='직원 관리':
+ st.dataframe([{k:x[k] for k in ('name','email','role','active')} for x in state['users']],hide_index=True,use_container_width=True)
+ with st.form('new_user'):
+  st.subheader('직원 계정 등록');name=st.text_input('이름');email=st.text_input('아이디');pw=st.text_input('초기 비밀번호 (8자 이상)',type='password');role=st.selectbox('권한',['employee','admin'],format_func=lambda r:'직원' if r=='employee' else '관리자');submit=st.form_submit_button('계정 만들기')
+ if submit:do(lambda:store.add_user(token,name,email,pw,role),'직원을 등록했습니다.')
+ others=[x for x in state['users'] if x['id']!=u['id']]
+ if others:
+  member=st.selectbox('계정 상태 변경',others,format_func=lambda x:x['name']+' · '+x['email']);active=st.checkbox('사용 허용',value=bool(member['active']),key='active_'+member['id'])
+  if st.button('계정 상태 저장'):do(lambda:store.active(token,member['id'],active))
+elif page=='근무지 관리':
+ choices=[{'id':'','name':'새 근무지'}]+state['sites'];selected=st.selectbox('근무지',choices,format_func=lambda x:x['name'])
+ with st.form('site_'+selected['id']):
+  name=st.text_input('사무실 또는 행사장 이름',value=selected['name'] if selected['id'] else '');a,b=st.columns(2);lat=a.number_input('위도',min_value=-90.0,max_value=90.0,value=selected.get('lat'),format='%.7f');lng=b.number_input('경도',min_value=-180.0,max_value=180.0,value=selected.get('lng'),format='%.7f');radius=st.number_input('허용 반경 (m)',min_value=1,max_value=10000,value=int(selected['radius']) if selected.get('radius') else None);start=st.date_input('사용 시작일 (선택)',value=date.fromisoformat(selected['from']) if selected.get('from') else None);end=st.date_input('사용 종료일 (선택)',value=date.fromisoformat(selected['to']) if selected.get('to') else None);active=st.checkbox('근무지 사용',value=selected.get('active',True));submit=st.form_submit_button('근무지 저장')
+ if submit:do(lambda:store.save_site(token,{'id':selected['id'],'name':name,'lat':lat,'lng':lng,'radius':radius,'from':start.isoformat() if start else None,'to':end.isoformat() if end else None,'active':active}))
+ st.caption('지도에서 확인한 좌표를 입력하세요. GPS 반경은 회사가 결정하며 기본값을 임의 지정하지 않습니다.')
+elif page=='출퇴근 설정':
+ with st.form('settings'):
+  company=st.text_input('회사명',cfg['company']);accuracy=st.number_input('허용 GPS 오차 (m)',min_value=1,max_value=1000,value=int(cfg['gps_accuracy']) if cfg['gps_accuracy'] else None);privacy=st.text_area('직원에게 표시할 위치정보 수집 안내',value=cfg['privacy'],height=180,placeholder='수집 목적, 항목, 보유 기간, 문의처, 동의 거부 시 대안을 검토해 입력하세요.');enabled=st.checkbox('위 안내와 GPS 기준을 확인하고 출퇴근을 활성화합니다.',value=cfg['enabled']);submit=st.form_submit_button('설정 저장')
+ if submit:do(lambda:store.save_settings(token,{'company':company,'gps_accuracy':accuracy,'privacy':privacy,'enabled':enabled}))
+ st.caption('자동 파기는 미구현입니다. 보유 기간과 삭제·백업 절차는 회사에서 확정해 운영해야 합니다.')
+elif page=='수정 이력':
+ st.caption('최근 200건. 서버 운영자의 직접 DB 변경까지 막는 불변 원장은 아닙니다.')
+ for a in state['audit']:
+  with st.expander(show_time(a['created'])+' · '+names.get(a['actor'],'관리자')+' · '+a['action']):
+   st.write('대상: '+a['entity']);st.write('변경 전');st.json(json_value:=__import__('json').loads(a['before_data']) if a['before_data'] else {});st.write('변경 후');st.json(__import__('json').loads(a['after_data']) if a['after_data'] else {})
+else:
+ st.subheader(u['name']);st.write(u['email']);st.caption('홈 화면 바로가기로 접속할 수 있습니다. Streamlit 버전은 독립 PWA 설치·오프라인 근무를 제공하지 않습니다.')
+ with st.form('password'):
+  current=st.text_input('현재 비밀번호',type='password');new=st.text_input('새 비밀번호 (8자 이상)',type='password');submit=st.form_submit_button('비밀번호 변경 후 로그아웃')
+ if submit:do(lambda:store.change_password(token,current,new),'비밀번호가 변경되었습니다. 다시 로그인해주세요.')
+st.divider();st.caption('출퇴근 확인용 MVP · 자동 급여/수당/휴가 계산 없음 · GPS 위변조를 완전히 방지하지 못합니다.')
+
