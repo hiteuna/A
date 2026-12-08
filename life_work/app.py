@@ -56,7 +56,7 @@ if not url:
  st.caption('필요한 설정: LIFE_DATABASE_URL 또는 DATABASE_URL. 기존 DB_HOST·DB_PORT·DB_NAME·DB_USER·DB_PASSWORD 형식도 지원합니다. 첫 관리자 등록에는 LIFE_SETUP_KEY를 사용합니다.')
  st.stop()
 try:
- prepare_database(url,'lifework-schema-1')
+ prepare_database(url,'lifework-schema-2')
  store=Store(url=url)
 except Exception as exc:
  st.error('저장소에 연결하거나 전용 테이블을 준비하지 못했습니다. 연결 정보와 lifework 스키마 생성 권한을 확인해주세요. 임시 저장으로 대체하지 않습니다.')
@@ -143,7 +143,11 @@ if page=='출퇴근':
  if not sites:st.info('오늘 사용할 수 있는 근무지가 없습니다. 관리자에게 근무지 사용 여부와 시작·종료일을 확인해주세요.');st.stop()
  site=st.selectbox('오늘의 근무지',sites,format_func=site_label)
  with st.expander('위치정보 수집 안내',expanded=True):st.write(cfg['privacy'] or '관리자 안내 미등록');st.caption('출퇴근 시점에만 위도·경도·오차와 시각을 저장합니다. 상시 추적하지 않습니다.')
- consent=st.checkbox('위치정보 수집 안내를 확인하고 동의합니다.')
+ scope,consent=store.consent_status(token,site['id'])
+ if consent:st.caption('이 근무지의 위치정보 수집에 동의한 상태입니다. 같은 근무지에서는 다시 동의하지 않아도 됩니다.')
+ else:
+  st.info('처음 이용하거나 근무지·위치정보 안내가 변경되면 동의가 필요합니다.')
+  if st.button('위치정보 수집에 동의하고 계속하기'):do(lambda:store.accept_consent(token,site['id'],scope),'이 근무지에 대한 동의를 저장했습니다.')
  kind='out' if opened else 'in';context=(site['id'],kind,consent)
  if st.session_state.get('punch_context')!=context:st.session_state['punch_context']=context;st.session_state['punch_nonce']=secrets.token_urlsafe(24)
  nonce=st.session_state.setdefault('punch_nonce',secrets.token_urlsafe(24))
